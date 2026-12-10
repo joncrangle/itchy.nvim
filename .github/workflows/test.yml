@@ -29,6 +29,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Current windows-2025 images ship a Git for Windows without
+      # unzip.exe, and rhysd/action-setup-vim needs `unzip` on PATH to
+      # extract the Neovim zip. Install it via Chocolatey when missing.
+      - name: Setup unzip (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            choco install unzip -y --no-progress
+          }
+
       - name: Setup Neovim
         uses: rhysd/action-setup-vim@v1
         with:
