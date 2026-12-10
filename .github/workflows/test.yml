@@ -163,6 +163,17 @@ jobs:
         shell: pwsh
         run: nvim -l tests/minit.lua --minitest
 
+      # Lazy truncates luarocks output in the job log; dump its full log
+      # (and rock tree state) when the Windows test run fails.
+      - name: Dump lazy log (Windows)
+        if: failure() && matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse .tests -Filter *.log | ForEach-Object {
+            "===== $($_.FullName) ====="
+            Get-Content $_.FullName -Tail 400
+          }
+
   # Async strategy: the vim.async backend on the released Neovim 0.13.
   # Pinned to v0.13.0 (not nightly, which now tracks post-release
   # development) so the 0.13 feature/deprecation surface this backend
