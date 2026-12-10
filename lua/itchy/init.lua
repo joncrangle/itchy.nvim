@@ -82,6 +82,55 @@ end
 M._is_current_run = is_current_run
 
 ---@param buf integer
+---@return integer concrete buffer handle (0/nil resolve to the current buffer)
+local function resolve_buf(buf)
+  if buf == nil or buf == 0 then
+    return vim.api.nvim_get_current_buf()
+  end
+  return buf
+end
+
+--- Buffer-local autocmd opts with the correct key for this Neovim version.
+--- The `buffer` key of nvim_create_autocmd() was renamed to `buf` in 0.13
+--- (deprecated-0.13), but `buf` is an invalid key on 0.11/0.12, so the key
+--- must be selected by version.
+---@param buf integer
+---@param opts table<string, any>
+---@return table<string, any>
+local function buflocal_opts(buf, opts)
+  opts[vim.fn.has 'nvim-0.13' == 1 and 'buf' or 'buffer'] = buf
+  return opts
+end
+
+--- Clear every itchy result namespace (plus Snacks debug for lua) in a buffer.
+--- Sweeping by prefix matters when the buffer filetype changed after a run:
+--- marks left under the old filetype's namespace would otherwise survive.
+---@param buf integer
+---@param run? itchy.ActiveRun
+local function clear_result_namespaces(buf, run)
+  if not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
+  if run and run.namespace then
+    pcall(vim.api.nvim_buf_clear_namespace, buf, run.namespace, 0, -1)
+  end
+  for name, ns_id in pairs(vim.api.nvim_get_namespaces()) do
+    if name:match '^itchy_.*_result$' then
+      pcall(vim.api.nvim_buf_clear_namespace, buf, ns_id, 0, -1)
+    end
+  end
+  local ok, ft = pcall(function()
+    return vim.bo[buf].filetype
+  end)
+  if ok and ft == 'lua' and utils.is_snacks_enabled() then
+    local snacks_ns = vim.api.nvim_get_namespaces()['snacks_debug']
+    if snacks_ns then
+      pcall(vim.api.nvim_buf_clear_namespace, buf, snacks_ns, 0, -1)
+    end
+  end
+end
+
+---@param buf integer
 ---@param clear_namespace? boolean
 local function invalidate_run(buf, clear_namespace)
   local run = active_runs[buf]
@@ -97,25 +146,7 @@ local function invalidate_run(buf, clear_namespace)
     active_runs[buf] = nil
   end
   if clear_namespace then
-    if vim.api.nvim_buf_is_valid(buf) then
-      if run and run.namespace then
-        -- Clear the namespace the run actually rendered into, not the
-        -- buffer's live filetype (which may have changed since the run).
-        pcall(vim.api.nvim_buf_clear_namespace, buf, run.namespace, 0, -1)
-      else
-        local ft = vim.bo[buf].filetype
-        local ns_id = vim.api.nvim_get_namespaces()['itchy_' .. ft .. '_result']
-        if ns_id then
-          pcall(vim.api.nvim_buf_clear_namespace, buf, ns_id, 0, -1)
-        end
-        if ft == 'lua' and utils.is_snacks_enabled() then
-          local snacks_ns = vim.api.nvim_get_namespaces()['snacks_debug']
-          if snacks_ns then
-            pcall(vim.api.nvim_buf_clear_namespace, buf, snacks_ns, 0, -1)
-          end
-        end
-      end
-    end
+    clear_result_namespaces(buf, run)
   end
 end
 
@@ -127,22 +158,25 @@ local function ensure_lifecycle(buf)
     return
   end
   lifecycle_attached[buf] = true
-  local group = vim.api.nvim_create_augroup('itchy_lifecycle_' .. buf, { clear = true })
-  vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI' }, {
+  local group_name = 'itchy_lifecycle_' .. buf
+  local group = vim.api.nvim_create_augroup(group_name, { clear = true })
+  vim.api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI' }, buflocal_opts(buf, {
     group = group,
-    buffer = buf,
     callback = function()
       invalidate_run(buf, true)
     end,
-  })
-  vim.api.nvim_create_autocmd({ 'BufWipeout', 'BufDelete' }, {
+  }))
+  vim.api.nvim_create_autocmd({ 'BufWipeout', 'BufDelete' }, buflocal_opts(buf, {
     group = group,
-    buffer = buf,
     callback = function()
       invalidate_run(buf, false)
       lifecycle_attached[buf] = nil
+      -- Drop the now-empty per-buffer group instead of leaking one per buffer.
+      vim.schedule(function()
+        pcall(vim.api.nvim_del_augroup_by_name, group_name)
+      end)
     end,
-  })
+  }))
 end
 
 --- Load executable runtimes on demand. The FileType autocmd in setup()
@@ -165,6 +199,11 @@ function M.setup(opts)
 
   config.cfg = vim.tbl_deep_extend('force', config.cfg, opts or {})
 
+  -- Refresh executables before merging user runtimes, so runtimes
+  -- installed after module load are still seen and user options merge
+  -- over a complete default definition. Loaded slots stay lazy.
+  runtimes.refresh_available_runtimes()
+
   -- If user provides custom runtimes, ensure they are correctly merged
   -- even if the runtime isn't loaded yet
   if config.cfg.runtimes then
@@ -176,12 +215,12 @@ function M.setup(opts)
         -- If the runtime already exists, merge with user options
         if runtimes.runtimes[ft][name] then
           runtimes.runtimes[ft][name] = vim.tbl_deep_extend('force', runtimes.runtimes[ft][name], runtime_opts)
-        -- If it's in available_runtimes but not loaded yet, load it and then merge
+        -- If it's in available_runtimes but not loaded (executable missing
+        -- at setup), still merge over the complete default definition so
+        -- the runtime is not left as a partial table with no cmd.
         elseif runtimes.available_runtimes[ft] and runtimes.available_runtimes[ft][name] then
           local available_runtime = vim.deepcopy(runtimes.available_runtimes[ft][name])
-          if available_runtime and vim.fn.executable(available_runtime.cmd) == 1 then
-            runtimes.runtimes[ft][name] = vim.tbl_deep_extend('force', available_runtime, runtime_opts)
-          end
+          runtimes.runtimes[ft][name] = vim.tbl_deep_extend('force', available_runtime, runtime_opts)
         -- If it's a completely new user-defined runtime, add it directly
         else
           runtimes.runtimes[ft][name] = runtime_opts
@@ -269,6 +308,93 @@ function M.setup(opts)
   })
 end
 
+--- Exclusive 0-based byte column just after the character starting at col0.
+---@param line string
+---@param col0 integer
+---@return integer
+local function char_end_col(line, col0)
+  local b = line:byte(col0 + 1)
+  if b == nil then
+    return col0
+  end
+  local len = b < 128 and 1 or b < 224 and 2 or b < 240 and 3 or 4
+  return math.min(col0 + len, #line)
+end
+
+--- Extract the source to run for a buffer: the visual selection when the
+--- buffer is current and a visual mode is active, otherwise the whole buffer.
+--- Selections preserve original buffer lines by padding omitted leading
+--- lines with newlines, so runtime-reported lines map directly.
+---@attribution @folke https://github.com/folke/snacks.nvim/blob/main/lua/snacks/debug.lua#L82C3-L101C7 (line-padding idea)
+---@param buf integer
+---@return string
+local function extract_source(buf)
+  local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, true)
+  local whole = table.concat(lines, '\n')
+
+  -- A visual selection only exists in the current window. Applying marks
+  -- from a non-current buffer (they may be unset/stale) crashes or runs the
+  -- wrong text, so non-current buffers always run whole.
+  if buf ~= vim.api.nvim_get_current_buf() then
+    return whole
+  end
+  local mode = vim.fn.mode()
+  if mode ~= 'v' and mode ~= 'V' and mode ~= '\22' then
+    return whole
+  end
+
+  -- getregion()/getregionpos() (0.11+) handle char/line/blockwise regions,
+  -- reversed selections and multibyte end columns, and leave the user's
+  -- selection untouched. The old marks path split UTF-8 at the end column
+  -- and ignored blockwise selections entirely.
+  if vim.fn.exists '*getregion' == 1 then
+    local ok, region = pcall(vim.fn.getregion, vim.fn.getpos 'v', vim.fn.getpos '.', { type = mode })
+    if ok and type(region) == 'table' then
+      local first_row = 1
+      local ok_pos, positions =
+        pcall(vim.fn.getregionpos, vim.fn.getpos 'v', vim.fn.getpos '.', { type = mode })
+      if ok_pos and type(positions) == 'table' and positions[1] and positions[1][1] then
+        local lnum = tonumber(positions[1][1][2])
+        if lnum ~= nil and lnum >= 1 then
+          first_row = lnum
+        end
+      end
+      return string.rep('\n', first_row - 1) .. table.concat(region, '\n')
+    end
+  end
+
+  -- Fallback for char/linewise only: exit visual to settle marks, hardened
+  -- against unset/out-of-range marks and multibyte end columns. Blockwise
+  -- without getregion degrades to the whole buffer rather than wrong text.
+  if mode == '\22' then
+    return whole
+  end
+  if mode == 'v' then
+    vim.cmd 'normal! v'
+  elseif mode == 'V' then
+    vim.cmd 'normal! V'
+  end
+  local ok, code = pcall(function()
+    local from = vim.api.nvim_buf_get_mark(buf, '<')
+    local to = vim.api.nvim_buf_get_mark(buf, '>')
+    if from[1] < 1 or to[1] < from[1] or to[1] > #lines then
+      return whole
+    end
+    local first_line = lines[from[1]]
+    local last_line = lines[to[1]]
+    local start_col = math.min(from[2], #first_line)
+    local end_col = mode == 'V' and #last_line or char_end_col(last_line, math.min(to[2], #last_line))
+    local text = vim.api.nvim_buf_get_text(buf, from[1] - 1, start_col, to[1] - 1, end_col, {})
+    return string.rep('\n', from[1] - 1) .. table.concat(text, '\n')
+  end)
+  -- Restore the selection even when extraction failed (normal! exited it).
+  vim.fn.feedkeys('gv', 'nx')
+  if ok then
+    return code
+  end
+  return whole
+end
+
 --- Run evaluation of a buffer.
 --- Shows the output of logs and errors inlined with the code.
 ---@param rt? string
@@ -279,7 +405,7 @@ function M.run(rt, buf)
     rt = nil
   end
 
-  buf = buf or vim.api.nvim_get_current_buf()
+  buf = resolve_buf(buf)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
   end
@@ -303,30 +429,7 @@ function M.run(rt, buf)
   local namespace = vim.api.nvim_create_namespace('itchy_' .. ft .. '_result')
   vim.api.nvim_buf_clear_namespace(buf, namespace, 0, -1)
 
-  local code
-  local mode = vim.fn.mode()
-
-  ---@attribution @folke https://github.com/folke/snacks.nvim/blob/main/lua/snacks/debug.lua#L82C3-L101C7
-  -- Visual selections preserve original buffer lines by padding omitted
-  -- leading lines with newlines, so runtime-reported lines map directly.
-  if mode:find '[vV]' then
-    if mode == 'v' then
-      vim.cmd 'normal! v'
-    elseif mode == 'V' then
-      vim.cmd 'normal! V'
-    end
-    local from = vim.api.nvim_buf_get_mark(buf, '<')
-    local to = vim.api.nvim_buf_get_mark(buf, '>')
-
-    local col_to = math.min(to[2] + 1, #vim.api.nvim_buf_get_lines(buf, to[1] - 1, to[1], false)[1])
-
-    local text = vim.api.nvim_buf_get_text(buf, from[1] - 1, from[2], to[1] - 1, col_to, {})
-    code = table.concat(text, '\n')
-    code = string.rep('\n', from[1] - 1) .. code
-    vim.fn.feedkeys('gv', 'nx')
-  else
-    code = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, true), '\n')
-  end
+  local code = extract_source(buf)
 
   local adapter_ok, adapter_or_err = pcall(adapters.resolve, runtime)
   if not adapter_ok then
@@ -375,7 +478,9 @@ function M.run(rt, buf)
     use_temp_file = runtime.temp_file
   end
   if use_temp_file then
-    local path, terr = utils.create_temp_code_file(ft, prepared.source)
+    -- Pass the run cwd so the temp file prefers the project directory
+    -- (relative imports keep resolving), falling back to OS temp as needed.
+    local path, terr = utils.create_temp_code_file(ft, prepared.source, adapter_ctx.cwd)
     if not path then
       if prepared.cleanup then
         pcall(prepared.cleanup)
@@ -498,7 +603,7 @@ end
 --- Clear extmarks from the buffer.
 ---@param buf? integer
 function M.clear(buf)
-  buf = buf or vim.api.nvim_get_current_buf()
+  buf = resolve_buf(buf)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
   end
@@ -512,7 +617,10 @@ end
 ---@param buf? integer
 ---@return string[]?
 function M.list(cmd, buf)
-  buf = buf or vim.api.nvim_get_current_buf()
+  buf = resolve_buf(buf)
+  if not vim.api.nvim_buf_is_valid(buf) then
+    return nil
+  end
   local ft = vim.bo[buf].filetype
   ensure_runtimes(ft)
   local runtime_keys = {}
@@ -535,7 +643,10 @@ end
 --- Print current runtime for the current buffer.
 ---@param buf? integer
 function M.current(buf)
-  buf = buf or vim.api.nvim_get_current_buf()
+  buf = resolve_buf(buf)
+  if not vim.api.nvim_buf_is_valid(buf) then
+    return
+  end
   local ft = vim.bo[buf].filetype
   ensure_runtimes(ft)
 

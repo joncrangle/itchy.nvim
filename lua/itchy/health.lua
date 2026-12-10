@@ -7,6 +7,11 @@ local function check_runtimes()
 
   local runtimes = itchy.get_runtimes()
 
+  if next(runtimes) == nil then
+    vim.health.warn 'No supported runtimes found'
+    return
+  end
+
   for ft, runtime_table in pairs(runtimes) do
     vim.health.info(('Filetype: %s'):format(ft))
 

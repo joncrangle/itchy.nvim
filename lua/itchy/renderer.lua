@@ -34,6 +34,14 @@ local function group_events(events, line_count)
 	return by_line, locationless, invalid
 end
 
+--- Sanitize a message for single-line virtual-text rendering. Embedded
+--- newlines would be stored as NULs in an extmark chunk, so collapse them.
+---@param message string
+---@return string
+local function sanitize_for_display(message)
+	return (message:gsub("\r\n?", " "):gsub("\n", " "))
+end
+
 --- Notify about a locationless diagnostic, surfacing unattributed warnings and
 --- errors via vim.notify instead of an extmark.
 ---@param kind itchy.EventKind
@@ -66,12 +74,13 @@ end
 ---@field opts.on_locationless? fun(event: itchy.Event) test hook; defaults to vim.notify
 function M.render(buf, namespace, events, opts)
 	opts = opts or {}
-	local hl_stdout = config.cfg.highlights.stdout
-	local hl_stderr = config.cfg.highlights.stderr
+	local highlights = type(config.cfg.highlights) == "table" and config.cfg.highlights or {}
+	local hl_stdout = highlights.stdout or "Comment"
+	local hl_stderr = highlights.stderr or "DiagnosticError"
 	-- Single central kind -> highlight mapping (no adapter maps highlights).
 	-- Falls back to the error highlight so user configs predating the
 	-- warning key keep rendering warnings visibly.
-	local hl_warning = config.cfg.highlights.warning or hl_stderr
+	local hl_warning = highlights.warning or hl_stderr
 	local on_locationless = opts.on_locationless
 
 	vim.schedule(function()
@@ -91,7 +100,8 @@ function M.render(buf, namespace, events, opts)
 		-- dropping/notifying them. Truly locationless (nil) and malformed
 		-- events keep the group_events routing.
 		for _, e in ipairs(invalid) do
-			if type(e) == "table" and type(e.message) == "string" and type(e.line) == "number" then
+			-- NaN lines are malformed, not clampable (table index is NaN).
+			if type(e) == "table" and type(e.message) == "string" and type(e.line) == "number" and e.line == e.line then
 				local clamped = math.max(1, math.min(line_count, math.floor(e.line)))
 				by_line[clamped] = by_line[clamped] or {}
 				table.insert(by_line[clamped], e)
@@ -109,7 +119,7 @@ function M.render(buf, namespace, events, opts)
 				end
 			elseif e.kind == "stdout" then
 				vim.api.nvim_buf_set_extmark(buf, namespace, 0, 0, {
-					virt_lines = { { { "  │ ", hl_stdout }, { e.message, hl_stdout } } },
+					virt_lines = { { { "  │ ", hl_stdout }, { sanitize_for_display(e.message), hl_stdout } } },
 				})
 			end
 		end
@@ -123,12 +133,13 @@ function M.render(buf, namespace, events, opts)
 		---@type string[]
 		local error_parts = {}
 		for _, e in ipairs(line_events) do
+			local message = sanitize_for_display(e.message)
 			if e.kind == "warning" then
-				table.insert(warning_parts, e.message)
+				table.insert(warning_parts, message)
 			elseif e.kind == "error" or e.kind == "stderr" then
-				table.insert(error_parts, e.message)
+				table.insert(error_parts, message)
 			else
-				table.insert(stdout_parts, e.message)
+				table.insert(stdout_parts, message)
 			end
 		end
 		if #stdout_parts > 0 then

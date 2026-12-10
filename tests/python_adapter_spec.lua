@@ -230,6 +230,32 @@ describe('itchy.adapters.python', function()
     end)
   end)
 
+  it('preserves native print sep=None semantics', function()
+    if vim.fn.executable('python') ~= 1 and vim.fn.executable('python3') ~= 1 then
+      pending('python or python3 is required for print sep coverage')
+      return
+    end
+    local cmd = vim.fn.executable('python') == 1 and 'python' or 'python3'
+    local ctx = {
+      runtime = { cmd = cmd, args = { '-c' } },
+      filetype = 'python',
+      source = 'print("a", "b", sep=None)\nprint("done")\n',
+      buf = 1,
+      cwd = '.',
+    }
+    local prepared = py.prepare(ctx)
+    with_cleanup(prepared, nil, function()
+      local out = vim.system(prepared.cmd, { text = true, timeout = 20000 }):wait()
+      local events =
+        py.decode(ctx, prepared, { code = out.code, signal = 0, stdout = out.stdout, stderr = out.stderr })
+      eq(#events, 2)
+      eq(events[1].line, 1)
+      eq(events[1].message, 'a b')
+      eq(events[2].line, 2)
+      eq(events[2].message, 'done')
+    end)
+  end)
+
   it('renders padded selection sources on original buffer lines', function()
     if vim.fn.executable('python') ~= 1 and vim.fn.executable('python3') ~= 1 then
       pending('python or python3 is required for Python selection mapping coverage')

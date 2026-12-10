@@ -21,7 +21,7 @@ function M.get_runtime(ft, name)
   end
 
   -- Use the specified runtime or the first available one
-  name = name or config.cfg.defaults[ft]
+  name = name or (type(config.cfg.defaults) == 'table' and config.cfg.defaults[ft] or nil)
   local runtime
   if name and M.runtimes[ft][name] then
     runtime = M.runtimes[ft][name]
@@ -73,50 +73,70 @@ local function get_python_runtime()
   return nil
 end
 
----@type table<string, table<string, itchy.Runtime?>>
-M.available_runtimes = {
-  go = {
-    go = M.create_runtime('go', { 'run' }, 'go', true, { GO111MODULE = 'off' }),
-  },
-  javascript = {
-    bun = M.create_runtime('bun', { 'run' }, 'javascript', true),
-    deno = M.create_runtime('deno', { 'eval' }, 'javascript', false),
-    node = M.create_runtime('node', { '-e' }, 'javascript', false),
-  },
-  typescript = {
-    bun = M.create_runtime('bun', { 'run' }, 'javascript', true),
-    deno = M.create_runtime('deno', { 'eval', '--ext=ts' }, 'javascript', false),
-    node = M.create_runtime('node', { '-e' }, 'javascript', false),
-  },
-  python = {
-    python = get_python_runtime(),
-    uv = M.create_runtime('uv', { 'run', 'python', '-c' }, 'python'),
-  },
-  bash = {
-    bash = M.create_runtime('bash', {}, 'bash'),
-  },
-  zsh = {
-    -- Do not let a user's zshrc alter the fixture's options, aliases, or
-    -- error handling. The adapter supplies its own launcher and source file.
-    zsh = M.create_runtime('zsh', { '-f' }, 'zsh'),
-  },
-  sh = {
-    sh = M.create_runtime('sh', {}, 'sh'),
-  },
-  ps1 = {
-    -- -ExecutionPolicy Bypass permits temp scripts to execute under Windows defaults.
-    pwsh = M.create_runtime('pwsh', { '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command' }, 'powershell'),
-    powershell = M.create_runtime('powershell', { '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command' }, 'powershell'),
-  },
-}
+---@return table<string, table<string, itchy.Runtime?>>
+local function build_available_runtimes()
+  return {
+    go = {
+      go = M.create_runtime('go', { 'run' }, 'go', true, { GO111MODULE = 'off' }),
+    },
+    javascript = {
+      bun = M.create_runtime('bun', { 'run' }, 'javascript', true),
+      deno = M.create_runtime('deno', { 'eval' }, 'javascript', false),
+      node = M.create_runtime('node', { '-e' }, 'javascript', false),
+    },
+    typescript = {
+      bun = M.create_runtime('bun', { 'run' }, 'javascript', true),
+      deno = M.create_runtime('deno', { 'eval', '--ext=ts' }, 'javascript', false),
+      node = M.create_runtime('node', { '-e' }, 'javascript', false),
+    },
+    python = {
+      python = get_python_runtime(),
+      uv = M.create_runtime('uv', { 'run', 'python', '-c' }, 'python'),
+    },
+    bash = {
+      bash = M.create_runtime('bash', {}, 'bash'),
+    },
+    zsh = {
+      -- Do not let a user's zshrc alter the fixture's options, aliases, or
+      -- error handling. The adapter supplies its own launcher and source file.
+      zsh = M.create_runtime('zsh', { '-f' }, 'zsh'),
+    },
+    sh = {
+      sh = M.create_runtime('sh', {}, 'sh'),
+    },
+    ps1 = {
+      -- -ExecutionPolicy Bypass permits temp scripts to execute under Windows defaults.
+      pwsh = M.create_runtime('pwsh', { '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command' }, 'powershell'),
+      powershell = M.create_runtime('powershell', { '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command' }, 'powershell'),
+    },
+  }
+end
 
---- Remove nil runtimes (from missing executables)
+---@type table<string, table<string, itchy.Runtime?>>
+M.available_runtimes = build_available_runtimes()
+
+--- Rebuild the available-runtime table from current executables without
+--- touching loaded runtimes. Used by setup() so merging user options sees
+--- executables installed after module load, while keeping lazy loading.
+function M.refresh_available_runtimes()
+  M.available_runtimes = build_available_runtimes()
+end
+
+--- Refresh available runtimes and fill any missing loaded slots.
+--- Rebuilding on every call means executables installed after startup are
+--- picked up (create_runtime checks executable() at build time). Absent-only
+--- assignment preserves runtimes already merged with user options in
+--- setup(); unconditionally overwriting here used to silently discard
+--- those customizations on any load_runtimes()/get_runtimes() call.
 function M.load_runtimes()
+  M.refresh_available_runtimes()
   for ft, runtimes in pairs(M.available_runtimes) do
     for name, runtime in pairs(runtimes) do
       if runtime and vim.fn.executable(runtime.cmd) == 1 then
         M.runtimes[ft] = M.runtimes[ft] or {}
-        M.runtimes[ft][name] = runtime
+        if M.runtimes[ft][name] == nil then
+          M.runtimes[ft][name] = runtime
+        end
       end
     end
   end

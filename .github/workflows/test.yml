@@ -152,21 +152,23 @@ jobs:
         shell: pwsh
         run: nvim -l tests/minit.lua --minitest
 
-  # Async strategy: the vim.async backend. Nightly provides 0.13+ today and
-  # keeps tracking post-release development, so this needs no edits when
-  # 0.13 ships. Ubuntu only: the Task/closable machinery is OS-independent
-  # Lua, while OS-specific process semantics (including Windows kill
-  # behavior) are covered by the sync matrix above.
+  # Async strategy: the vim.async backend on the released Neovim 0.13.
+  # Pinned to v0.13.0 (not nightly, which now tracks post-release
+  # development) so the 0.13 feature/deprecation surface this backend
+  # depends on is tested against the actual release. Ubuntu only: the
+  # Task/closable machinery is OS-independent Lua, while OS-specific
+  # process semantics (including Windows kill behavior) are covered by
+  # the sync matrix above.
   test-async:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup Neovim nightly (0.13-dev)
+      - name: Setup Neovim v0.13.0
         uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
-          version: nightly
+          version: v0.13.0
 
       - name: Setup dependencies
         run: |
@@ -195,7 +197,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .tests
-          key: ubuntu-nightly-tests-${{ hashFiles('tests/minit.lua') }}
+          key: ubuntu-v013-tests-${{ hashFiles('tests/minit.lua') }}
 
       - name: Cache interpreter artifacts
         uses: actions/cache@v6
@@ -212,5 +214,5 @@ jobs:
       - name: Assert vim.async backend is selected
         run: nvim --headless --noplugin -u NONE --cmd "set rtp+=." -l tests/backend_check.lua
 
-      - name: Run tests (nightly, async backend)
+      - name: Run tests (v0.13.0, async backend)
         run: nvim -l tests/minit.lua --minitest

@@ -242,4 +242,43 @@ describe('itchy.renderer', function()
       return false
     end, 50)
   end)
+
+  it('sanitizes embedded newlines in virtual-line messages', function()
+    renderer.render(buf, ns, { { kind = 'error', line = 1, message = 'line1\nline2' } })
+    local ok = vim.wait(2000, function()
+      return #get_marks(buf, ns) > 0
+    end, 50)
+    truthy(ok)
+    -- A raw newline in an extmark chunk is stored as a NUL; it must be
+    -- collapsed so the rendered text stays readable.
+    eq(get_marks(buf, ns)[1], 'line1 line2')
+  end)
+
+  it('drops NaN-line events without aborting the render', function()
+    renderer.render(buf, ns, {
+      { kind = 'stdout', line = 0 / 0, message = 'nan' },
+      { kind = 'stdout', line = 2, message = 'valid' },
+    })
+    local ok = vim.wait(2000, function()
+      return #get_marks(buf, ns) > 0
+    end, 50)
+    truthy(ok)
+    eq(#get_marks(buf, ns), 1)
+    truthy(get_marks(buf, ns)[1]:find('valid', 1, true) ~= nil)
+  end)
+
+  it('tolerates a missing highlights config', function()
+    local config = require 'itchy.config'
+    local original = config.cfg.highlights
+    config.cfg.highlights = nil
+    local ok, err = pcall(renderer.render, buf, ns, { { kind = 'stdout', line = 1, message = 'hi' } })
+    config.cfg.highlights = original
+    if not ok then
+      error(err, 0)
+    end
+    local ready = vim.wait(2000, function()
+      return #get_marks(buf, ns) > 0
+    end, 50)
+    truthy(ready)
+  end)
 end)

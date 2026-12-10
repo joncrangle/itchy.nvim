@@ -535,4 +535,118 @@ describe('itchy buffer-owned execution lifecycle', function()
     api.nvim_buf_delete(buf, { force = true })
     install_fake()
   end)
+
+  local function exit_visual()
+    api.nvim_feedkeys('\27', 'nx', false)
+  end
+
+  it('runs a charwise selection ending on a multibyte character intact', function()
+    local buf = setup_buf('itchytest', { 'local x = "café"', 'second' })
+    api.nvim_win_set_cursor(0, { 1, 8 })
+    vim.cmd [[normal! v]]
+    api.nvim_win_set_cursor(0, { 1, 14 })
+    itchy.run('fake', buf)
+    exit_visual()
+    eq(fake.requests[1].cmd[2], '= "café')
+    api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  it('runs a linewise selection padded to original lines', function()
+    local buf = setup_buf('itchytest', { 'one', 'two', 'three' })
+    api.nvim_win_set_cursor(0, { 2, 0 })
+    vim.cmd [[normal! V]]
+    api.nvim_win_set_cursor(0, { 3, 0 })
+    itchy.run('fake', buf)
+    exit_visual()
+    eq(fake.requests[1].cmd[2], '\ntwo\nthree')
+    api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  it('runs a blockwise selection as a rectangle, not the whole buffer', function()
+    local buf = setup_buf('itchytest', { 'abcd', 'efgh', 'ijkl' })
+    api.nvim_win_set_cursor(0, { 1, 0 })
+    api.nvim_feedkeys('\22', 'nx', false)
+    api.nvim_win_set_cursor(0, { 3, 1 })
+    itchy.run('fake', buf)
+    exit_visual()
+    eq(fake.requests[1].cmd[2], 'ab\nef\nij')
+    api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  it('runs the whole buffer for a non-current buffer despite a visual selection', function()
+    local cur = setup_buf('itchytest', { 'CUR1', 'CUR2' })
+    local other = api.nvim_create_buf(false, true)
+    vim.bo[other].filetype = 'itchytest'
+    api.nvim_buf_set_lines(other, 0, -1, false, { 'OTHER1', 'OTHER2' })
+    api.nvim_win_set_cursor(0, { 1, 0 })
+    vim.cmd [[normal! v]]
+    api.nvim_win_set_cursor(0, { 2, 5 })
+    itchy.run('fake', other)
+    -- The current window's selection must survive untouched.
+    eq(vim.fn.mode(), 'v')
+    exit_visual()
+    eq(fake.requests[1].cmd[2], 'OTHER1\nOTHER2')
+    api.nvim_buf_delete(other, { force = true })
+    api.nvim_buf_delete(cur, { force = true })
+  end)
+
+  it('creates lifecycle autocmds with the version-correct buffer key', function()
+    local buf = setup_buf('itchytest', { 'code' })
+    itchy.run('fake', buf)
+    local autocmds = api.nvim_get_autocmds({ group = 'itchy_lifecycle_' .. buf })
+    truthy(#autocmds >= 4)
+    for _, autocmd in ipairs(autocmds) do
+      if vim.fn.has('nvim-0.13') == 1 then
+        eq(autocmd.buf, buf)
+      else
+        eq(autocmd.buffer, buf)
+      end
+    end
+    api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  it('clear(0) cancels the current buffer run', function()
+    local buf = setup_buf('itchytest', { 'code' })
+    itchy.run('fake', buf)
+    itchy.clear(0)
+    truthy(fake.handles[1]._cancelled)
+    eq(itchy._active_runs[buf], nil)
+    api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  it('list/current tolerate invalid buffers', function()
+    eq(itchy.list(nil, 999999), nil)
+    truthy((pcall(itchy.list, true, 999999)))
+    truthy((pcall(itchy.current, 999999)))
+  end)
+
+  it('passes the run cwd when creating core temp files', function()
+    local orig_create = utils.create_temp_code_file
+    local seen_dir
+    utils.create_temp_code_file = function(ft, code, dir)
+      seen_dir = dir
+      return orig_create(ft, code, dir)
+    end
+    local buf = setup_buf('itchytest', { 'code' })
+    itchy.run('faketemp', buf)
+    utils.create_temp_code_file = orig_create
+    eq(seen_dir, vim.fn.getcwd())
+    api.nvim_buf_delete(buf, { force = true })
+  end)
+
+  it('clear removes result marks even after the filetype changed', function()
+    local buf = setup_buf('itchytest', { 'code' })
+    itchy.run('fake', buf)
+    fake.callbacks[1](nil, { code = 0, signal = 0, stdout = 'marked\n', stderr = '' })
+    local ns = api.nvim_get_namespaces()['itchy_itchytest_result']
+    assert(ns ~= nil)
+    local ready = vim.wait(2000, function()
+      return #get_marks(buf, ns) > 0
+    end, 50)
+    truthy(ready)
+    vim.bo[buf].filetype = 'changedft'
+    itchy.clear(buf)
+    eq(#get_marks(buf, ns), 0)
+    api.nvim_buf_delete(buf, { force = true })
+  end)
 end)

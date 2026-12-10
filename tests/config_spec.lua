@@ -105,4 +105,35 @@ describe('itchy.nvim setup', function()
     -- Ensure no existing runtimes were removed
     same(runtimes.runtimes, original_runtimes)
   end)
+
+  it('preserves merged runtime opts when runtimes are (re)loaded', function()
+    itchy.setup {
+      runtimes = {
+        python = {
+          python = {
+            args = { '-O' },
+          },
+        },
+      },
+    }
+
+    -- load_runtimes()/get_runtimes() must not clobber user-merged options
+    -- back to the available-runtime defaults.
+    runtimes.load_runtimes()
+    same(runtimes.runtimes.python.python.args, { '-O' })
+  end)
+
+  it('get_runtime tolerates a missing defaults table', function()
+    local orig_defaults = config.cfg.defaults
+    config.cfg.defaults = false
+    runtimes.runtimes.python = { python = { cmd = 'python', args = {}, adapter = 'python' } }
+
+    local runtime, err = runtimes.get_runtime('python')
+
+    config.cfg.defaults = orig_defaults
+    runtimes.runtimes.python = nil
+    eq(err, nil)
+    truthy(runtime ~= nil)
+    eq(runtime.cmd, 'python')
+  end)
 end)

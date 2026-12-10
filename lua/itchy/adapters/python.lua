@@ -59,6 +59,8 @@ def __itchy_emit(kind, message, line, column):
 
 def __itchy_print(*args, sep=" ", end="\n", file=None, flush=False):
     target = __itchy_sys.stdout if file is None else file
+    if sep is None:
+        sep = " "
     if end is None:
         end = "\n"
     text = sep.join(str(a) for a in args)
