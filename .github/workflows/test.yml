@@ -163,16 +163,28 @@ jobs:
         shell: pwsh
         run: nvim -l tests/minit.lua --minitest
 
-      # Lazy truncates luarocks output in the job log; dump its full log
-      # (and rock tree state) when the Windows test run fails.
+      # Lazy truncates luarocks output in the job log; rerun its exact
+      # install/make commands with full output when the run fails.
       - name: Dump lazy log (Windows)
         if: failure() && matrix.os == 'windows-latest'
         shell: pwsh
         run: |
-          Get-ChildItem -Recurse .tests -Filter *.log | ForEach-Object {
-            "===== $($_.FullName) ====="
-            Get-Content $_.FullName -Tail 400
-          }
+          $lrBat = Get-ChildItem -Recurse .tests -Filter luarocks.bat | Select-Object -First 1
+          "luarocks.bat: $($lrBat.FullName)"
+          $binDir = Split-Path $lrBat.FullName
+          $rocksRoot = Split-Path (Split-Path $binDir)
+          "rocksRoot: $rocksRoot"
+          $env:PATH = "$binDir;$env:PATH"
+          & $lrBat.FullName --version
+          "version exit: $LASTEXITCODE"
+          & $lrBat.FullName --tree "$rocksRoot/luassert" --server "https://lumen-oss.github.io/rocks-binaries/" --lua-version 5.1 install --force-fast --deps-mode one luassert
+          "install exit: $LASTEXITCODE"
+          $luaDir = (Get-ChildItem -Recurse .tests -Filter "luassert-scm-*.rockspec" | Select-Object -First 1).Directory.FullName
+          "luassert dir: $luaDir"
+          Push-Location $luaDir
+          & $lrBat.FullName --tree "$rocksRoot/luassert" --dev --lua-version 5.1 make --force-fast --deps-mode one
+          "make exit: $LASTEXITCODE"
+          Pop-Location
 
   # Async strategy: the vim.async backend on the released Neovim 0.13.
   # Pinned to v0.13.0 (not nightly, which now tracks post-release
