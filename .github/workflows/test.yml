@@ -56,6 +56,9 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/google-chrome.list*
           sudo grep -rl 'dl.google.com' /etc/apt/sources.list.d/ 2>/dev/null | sudo xargs -r rm -f
           sudo sed -i '/dl\.google\.com/d' /etc/apt/sources.list 2>/dev/null || true
+          # lua5.1/luarocks/nodejs/npm/zsh live in universe, which newer
+          # runner images do not enable by default.
+          sudo add-apt-repository -y universe
           sudo apt-get update
           sudo apt-get install -y lua5.1 luarocks
           sudo luarocks install luacheck
@@ -212,6 +215,9 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/google-chrome.list*
           sudo grep -rl 'dl.google.com' /etc/apt/sources.list.d/ 2>/dev/null | sudo xargs -r rm -f
           sudo sed -i '/dl\.google\.com/d' /etc/apt/sources.list 2>/dev/null || true
+          # lua5.1/luarocks/nodejs/npm/zsh live in universe, which newer
+          # runner images do not enable by default.
+          sudo add-apt-repository -y universe
           sudo apt-get update
           sudo apt-get install -y lua5.1 luarocks python3 nodejs npm zsh
           curl -LsSf https://astral.sh/uv/install.sh | sh
