@@ -187,8 +187,7 @@ jobs:
           Pop-Location
 
   # Async strategy: the vim.async backend on the released Neovim 0.13.
-  # Pinned to v0.13.0 (not nightly, which now tracks post-release
-  # development) so the 0.13 feature/deprecation surface this backend
+  # Pinned to v0.13.0 so the 0.13 feature/deprecation surface this backend
   # depends on is tested against the actual release. Ubuntu only: the
   # Task/closable machinery is OS-independent Lua, while OS-specific
   # process semantics (including Windows kill behavior) are covered by

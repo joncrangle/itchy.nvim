@@ -62,8 +62,8 @@ local function load_backend()
   if ok and backend and type(backend.execute) == 'function' then
     return backend
   end
-  -- Defensive fallback: a dev/nightly reporting 0.13 without a usable
-  -- vim.async implementation must not break plugin startup.
+  -- Defensive fallback: a development build reporting 0.13 without a
+  -- usable vim.async implementation must not break plugin startup.
   if name ~= 'itchy.executor.system' then
     return require('itchy.executor.system')
   end

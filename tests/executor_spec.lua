@@ -54,7 +54,7 @@ describe('itchy.executor backend selection', function()
 
   it('uses the async backend when 0.13 API is available', function()
     if not executor.supports_vim_async() then
-      pending('requires Neovim 0.13+ with vim.async; exercised by CI nightly job')
+      pending('requires Neovim 0.13+ with vim.async; exercised by the CI v0.13.0 job')
       return
     end
     truthy(executor.supports_vim_async())
@@ -204,7 +204,7 @@ describe('itchy.executor.system execution', function()
 
   it('async backend cancellation terminates the subprocess', function()
     if not executor.supports_vim_async() then
-      pending('requires Neovim 0.13+ with vim.async; exercised by CI nightly job')
+      pending('requires Neovim 0.13+ with vim.async; exercised by the CI v0.13.0 job')
       return
     end
     local async_backend = require('itchy.executor.async')
