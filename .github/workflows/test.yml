@@ -155,9 +155,12 @@ jobs:
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Workload.VCTools -property installationPath
-          if (-not $vsPath) { throw "Visual Studio with VC++ tools not found" }
-          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
+          $vcvars = $null
+          foreach ($vsPath in & $vswhere -products * -property installationPath) {
+            $candidate = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
+            if (Test-Path $candidate) { $vcvars = $candidate; break }
+          }
+          if (-not $vcvars) { throw "No Visual Studio installation with vcvarsall.bat found" }
           $envLines = & cmd.exe /c "`"$vcvars`" x64 && set"
           if ($LASTEXITCODE -ne 0 -or $envLines.Count -lt 10) { throw "vcvarsall.bat failed" }
           foreach ($line in $envLines) {
