@@ -88,7 +88,10 @@ jobs:
           curl -fsSL https://bun.sh/install | bash
           echo "$HOME/.bun/bin" >> $GITHUB_PATH
           brew install go
-          brew install --cask powershell || brew install --cask powershell@preview
+          # PowerShell is a homebrew/core formula now (the cask was removed);
+          # install stable instead of falling back to the preview cask.
+          brew install powershell
+          echo "$(brew --prefix)/bin" >> $GITHUB_PATH
 
       # - name: Setup Windows dependencies
       #   if: matrix.os == 'windows-latest'
@@ -144,9 +147,30 @@ jobs:
             go build -o NUL tests/test_files/go.go
           }
 
-      - name: Setup MSVC for Tree-sitter parser build (Windows)
+      # Put MSVC (cl/link + INCLUDE/LIB) on PATH/env for the Tree-sitter
+      # parser and hererocks Lua builds. Done directly instead of via
+      # ilammy/msvc-dev-cmd, whose last release targets Node 20.
+      - name: Setup MSVC environment (Windows)
         if: matrix.os == 'windows-latest'
-        uses: ilammy/msvc-dev-cmd@v1
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Workload.VCTools -property installationPath
+          if (-not $vsPath) { throw "Visual Studio with VC++ tools not found" }
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
+          $envLines = & cmd.exe /c "`"$vcvars`" x64 && set"
+          if ($LASTEXITCODE -ne 0 -or $envLines.Count -lt 10) { throw "vcvarsall.bat failed" }
+          foreach ($line in $envLines) {
+            if ($line -match "^([^=]+)=(.*)$") {
+              $name = $Matches[1]
+              $value = $Matches[2]
+              if ($name -eq "PATH") {
+                $value -split ";" | Where-Object { $_ } | ForEach-Object { "$_" >> $env:GITHUB_PATH }
+              } elseif ($name -match "^(INCLUDE|LIB|LIBPATH)$") {
+                "$name=$value" >> $env:GITHUB_ENV
+              }
+            }
+          }
 
       - name: Assert expected backend is selected
         if: matrix.os != 'windows-latest'
